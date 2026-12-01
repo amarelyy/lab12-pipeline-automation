@@ -1,0 +1,5 @@
+# Linux tools (bash, make) inside the container need LF, even on a Windows checkout.
+* text=auto eol=lf
+
+# Source data is kept byte-for-byte as the source system sent it.
+*.csv -text
