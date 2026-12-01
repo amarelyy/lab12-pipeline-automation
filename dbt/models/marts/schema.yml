@@ -11,6 +11,12 @@ models:
     columns:
       - name: product_id
         tests: [unique, not_null]
+      - name: category
+        tests:
+          - not_null
+          - accepted_values:          # a new or misspelled category stops the pipeline
+              arguments:
+                values: [Electronics, Furniture, Accessories]
 
   - name: dim_date
     columns:
@@ -36,3 +42,46 @@ models:
           - not_null
           - relationships:            # no orphan products
               arguments: {to: ref('dim_product'), field: product_id}
+
+  # ---- Analytic marts (Part E) --------------------------------------------
+  - name: mart_sales_region_month
+    description: "Sales per region per month"
+    columns:
+      - name: ym
+        tests: [not_null]
+      - name: region
+        tests: [not_null]
+      - name: revenue
+        tests: [not_null]
+
+  - name: mart_top5_products_per_category
+    description: "Top 5 products by revenue inside each category"
+    columns:
+      - name: product_id
+        tests: [unique, not_null]
+      - name: revenue_rank
+        tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5]
+                quote: false
+
+  - name: mart_revenue_growth
+    description: "Month-over-month revenue growth; empty when the previous month has no data"
+    columns:
+      - name: ym
+        tests: [unique, not_null]
+      - name: revenue
+        tests: [not_null]
+
+  - name: mart_top_customers
+    description: "Top 10 customers by total spending (ties included)"
+    columns:
+      - name: customer_id
+        tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_customer'), field: customer_id}
+      - name: total_spending
+        tests: [not_null]
