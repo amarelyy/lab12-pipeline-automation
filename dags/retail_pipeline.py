@@ -4,11 +4,13 @@ Lab 12 - Data Pipeline Automation
 The Practice 10 script, split into tasks and run by Airflow on a schedule.
 
     check_source_files >> extract_load >> dbt_run >> dbt_test >> report
+        >> export_monthly_revenue
 
   E + L : scripts/extract_load.py   (CSV  -> DuckDB raw.*)
   T     : dbt run                   (raw  -> staging.* -> dw.* star schema)
   QC    : dbt test                  (replaces the hand-written qc = {...} checks)
   Report: print the monthly revenue table into the task log
+  Export: write mart_monthly_revenue to data/export/monthly_revenue.csv
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ LAB_HOME = Path(os.environ.get("LAB_HOME", Path(__file__).resolve().parents[1]))
 RAW_DIR = LAB_HOME / "data" / "raw"
 DBT_DIR = LAB_HOME / "dbt"
 DB_PATH = LAB_HOME / "warehouse" / "retail.duckdb"
+EXPORT_PATH = LAB_HOME / "data" / "export" / "monthly_revenue.csv"
 
 sys.path.insert(0, str(LAB_HOME / "scripts"))  # so we can import extract_load.py
 
@@ -41,6 +44,7 @@ default_args = {
     schedule="@daily",                     # cron: 0 0 * * *
     start_date=pendulum.datetime(2026, 1, 1, tz="Asia/Jakarta"),
     catchup=False,                         # don't run all the missed days since start_date
+    max_active_runs=1,                     # DuckDB allows one writer: never overlap runs
     default_args=default_args,
     tags=["lab12", "retail"],
 )
@@ -96,8 +100,36 @@ def retail_pipeline():
         finally:
             con.close()
 
+    @task
+    def export_monthly_revenue() -> dict[str, str | int]:
+        """Write the tested mart to CSV for people who do not use the warehouse."""
+        import duckdb
+
+        EXPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = EXPORT_PATH.with_suffix(".csv.tmp")
+        target = str(tmp_path).replace("'", "''")
+
+        con = duckdb.connect(str(DB_PATH), read_only=True)
+        try:
+            rows = con.execute(f"""
+                COPY (
+                    SELECT ym, category, product_name, units_sold, revenue
+                    FROM dw.mart_monthly_revenue
+                    ORDER BY ym, category, product_name
+                ) TO '{target}' (HEADER, DELIMITER ',')
+            """).fetchone()[0]
+        finally:
+            con.close()
+
+        if rows == 0:
+            tmp_path.unlink()
+            raise ValueError("dw.mart_monthly_revenue is empty: nothing to export")
+        os.replace(tmp_path, EXPORT_PATH)  # atomic: readers never see a half-written file
+        print(f"Exported {rows} rows to {EXPORT_PATH}")
+        return {"path": str(EXPORT_PATH), "rows": rows}
+
     loaded = extract_load(check_source_files())
-    loaded >> dbt_run >> dbt_test >> report()
+    loaded >> dbt_run >> dbt_test >> report() >> export_monthly_revenue()
 
 
 retail_pipeline()

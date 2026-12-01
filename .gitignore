@@ -1,5 +1,6 @@
 .airflow/
 warehouse/
+data/export/
 dbt/target/
 dbt/logs/
 logs/
